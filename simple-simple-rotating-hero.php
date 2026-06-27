@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Simple Simple Rotating Hero for Elementor
  * Description: Adds a responsive rotating video hero widget for Elementor.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Author: Simple Simple
  * Text Domain: simple-simple-rotating-hero
  */
@@ -141,9 +141,19 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 			$repeater->add_control(
 				'video',
 				[
-					'label' => esc_html__('Background Video', 'simple-simple-rotating-hero'),
+					'label' => esc_html__('Desktop Background Video', 'simple-simple-rotating-hero'),
 					'type' => \Elementor\Controls_Manager::MEDIA,
 					'media_types' => ['video'],
+				]
+			);
+
+			$repeater->add_control(
+				'mobile_video',
+				[
+					'label' => esc_html__('Mobile Background Video', 'simple-simple-rotating-hero'),
+					'type' => \Elementor\Controls_Manager::MEDIA,
+					'media_types' => ['video'],
+					'description' => esc_html__('Optional. Used on screens 767px wide and below. If empty, the desktop video is used.', 'simple-simple-rotating-hero'),
 				]
 			);
 
@@ -1126,14 +1136,13 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 					<?php foreach ($slides as $index => $slide) : ?>
 						<?php
 						$video_url = !empty($slide['video']['url']) ? $slide['video']['url'] : '';
+						$mobile_video_url = !empty($slide['mobile_video']['url']) ? $slide['mobile_video']['url'] : '';
 						$poster_url = !empty($slide['poster']['url']) ? $slide['poster']['url'] : '';
 						$is_active = 0 === $index;
 						?>
 						<div class="ssrh-media-slide<?php echo $is_active ? ' is-active' : ''; ?>" data-slide="<?php echo esc_attr($index); ?>">
-							<?php if ($video_url) : ?>
-								<video class="ssrh-video" muted playsinline loop preload="<?php echo $is_active ? 'auto' : 'metadata'; ?>" <?php echo $poster_url ? 'poster="' . esc_url($poster_url) . '"' : ''; ?>>
-									<source src="<?php echo esc_url($video_url); ?>">
-								</video>
+							<?php if ($video_url || $mobile_video_url) : ?>
+								<video class="ssrh-video" muted playsinline loop preload="<?php echo $is_active ? 'metadata' : 'none'; ?>" data-desktop-src="<?php echo esc_url($video_url); ?>" data-mobile-src="<?php echo esc_url($mobile_video_url); ?>" <?php echo $poster_url ? 'poster="' . esc_url($poster_url) . '"' : ''; ?>></video>
 							<?php elseif ($poster_url) : ?>
 								<img class="ssrh-poster" src="<?php echo esc_url($poster_url); ?>" alt="">
 							<?php endif; ?>
@@ -1482,6 +1491,7 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 						var interval = parseInt(root.dataset.interval || '6500', 10);
 						var current = 0;
 						var timer = null;
+						var mobileQuery = window.matchMedia ? window.matchMedia('(max-width: 767px)') : null;
 						var prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 						if (!mediaSlides.length || !copySlides.length) {
@@ -1492,6 +1502,40 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 							return mediaSlides[index] ? mediaSlides[index].querySelector('video') : null;
 						}
 
+						function isMobileVideoViewport() {
+							return !!(mobileQuery && mobileQuery.matches);
+						}
+
+						function preferredVideoSrc(video) {
+							var desktopSrc = video.dataset.desktopSrc || '';
+							var mobileSrc = video.dataset.mobileSrc || '';
+
+							if (isMobileVideoViewport() && mobileSrc) {
+								return mobileSrc;
+							}
+
+							return desktopSrc || mobileSrc;
+						}
+
+						function ensureVideoSource(video) {
+							var src = preferredVideoSrc(video);
+
+							if (!src) {
+								return false;
+							}
+
+							if (video.dataset.currentSrc === src && video.getAttribute('src') === src) {
+								return true;
+							}
+
+							video.pause();
+							video.setAttribute('src', src);
+							video.dataset.currentSrc = src;
+							video.load();
+
+							return true;
+						}
+
 						function playVideo(index) {
 							var video = videoFor(index);
 
@@ -1499,7 +1543,14 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 								return;
 							}
 
-							video.currentTime = 0;
+							if (!ensureVideoSource(video)) {
+								return;
+							}
+
+							try {
+								video.currentTime = 0;
+							} catch (error) {}
+
 							var playPromise = video.play();
 
 							if (playPromise && typeof playPromise.catch === 'function') {
@@ -1567,6 +1618,17 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 							}
 						}
 
+						function refreshActiveVideoSource() {
+							var activeVideo = videoFor(current);
+
+							if (!activeVideo) {
+								return;
+							}
+
+							ensureVideoSource(activeVideo);
+							playVideo(current);
+						}
+
 						dots.forEach(function (dot) {
 							dot.addEventListener('click', function () {
 								var next = parseInt(dot.dataset.slide || '0', 10);
@@ -1579,6 +1641,14 @@ add_action('elementor/widgets/register', function ($widgets_manager) {
 						root.addEventListener('mouseleave', start);
 						root.addEventListener('focusin', stop);
 						root.addEventListener('focusout', start);
+
+						if (mobileQuery) {
+							if (typeof mobileQuery.addEventListener === 'function') {
+								mobileQuery.addEventListener('change', refreshActiveVideoSource);
+							} else if (typeof mobileQuery.addListener === 'function') {
+								mobileQuery.addListener(refreshActiveVideoSource);
+							}
+						}
 
 						playVideo(0);
 						start();
